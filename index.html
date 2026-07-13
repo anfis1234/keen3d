@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Commander Keen 3D — Marooned on Mars</title>
+<style>
+  html, body { margin: 0; padding: 0; overflow: hidden; background: #000; height: 100%; }
+  canvas { display: block; }
+  #hud {
+    position: fixed; inset: 0; pointer-events: none;
+    font-family: 'Courier New', monospace; color: #fff;
+    text-shadow: 2px 2px 0 #000; user-select: none;
+  }
+  .panel {
+    position: absolute; background: rgba(8, 8, 40, .75);
+    border: 3px solid #a8a8a8; border-radius: 4px; padding: 8px 14px;
+    box-shadow: inset 0 0 0 2px #000;
+  }
+  #stats { top: 12px; left: 12px; font-size: 20px; font-weight: bold; line-height: 1.5; }
+  #parts { top: 12px; right: 12px; font-size: 16px; font-weight: bold; text-align: right; }
+  #parts .got { color: #55ff55; }
+  #parts .missing { color: #666; }
+  #msg {
+    position: absolute; bottom: 12%; width: 100%; text-align: center;
+    font-size: 26px; font-weight: bold; color: #ffff55; opacity: 0;
+    transition: opacity .4s;
+  }
+  #pogoTag { color: #ff5555; }
+  #watch {
+    position: absolute; inset: 0; display: flex;
+    align-items: center; justify-content: center;
+  }
+  #watchFrame {
+    background: #24242e; border: 4px solid #55555f; border-radius: 20px;
+    padding: 10px 18px; width: min(420px, 82vw);
+    box-shadow: 0 0 50px rgba(0,0,0,.8), inset 0 0 0 2px #000;
+    position: relative;
+  }
+  /* watch band stubs */
+  #watchFrame::before, #watchFrame::after {
+    content: ''; position: absolute; left: 50%; transform: translateX(-50%);
+    width: 120px; height: 26px; background: #333340;
+    border: 3px solid #000; border-radius: 6px; z-index: -1;
+  }
+  #watchFrame::before { top: -24px; }
+  #watchFrame::after { bottom: -24px; }
+  .watchTop {
+    color: #9090a8; font-size: 11px; letter-spacing: 3px;
+    text-align: center; margin-bottom: 7px;
+  }
+  #watchScreen {
+    background: #041b0c; border: 3px solid #0a5528; border-radius: 8px;
+    padding: 14px 18px; min-height: 130px;
+    color: #44ff66; font-size: 19px; font-weight: bold; line-height: 1.75;
+    text-shadow: 0 0 5px #0c4;
+  }
+  #watchScreen .sel { color: #ccffcc; }
+  #watchScreen .watchHelp { font-size: 14px; font-weight: normal; line-height: 1.7; }
+  .watchBottom {
+    color: #9090a8; font-size: 11px; letter-spacing: 1px;
+    text-align: center; margin-top: 7px;
+  }
+  #overlay {
+    position: fixed; inset: 0; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; text-align: center;
+    background: radial-gradient(ellipse at center, #202060 0%, #000010 75%);
+    font-family: 'Courier New', monospace; color: #fff; cursor: pointer;
+    text-shadow: 2px 2px 0 #000; z-index: 10;
+  }
+  #overlay h1 {
+    font-size: clamp(34px, 6vw, 68px); margin: 0 0 4px;
+    color: #ffff55;
+    text-shadow: 4px 4px 0 #aa0000, 6px 6px 0 #000;
+    letter-spacing: 2px;
+  }
+  #overlay h2 { font-size: clamp(18px, 3vw, 30px); color: #55ffff; margin: 0 0 24px; }
+  #overlay .story {
+    max-width: 640px; font-size: 16px; line-height: 1.6; color: #ccc;
+    background: rgba(0,0,20,.6); border: 2px solid #555; padding: 14px 22px; margin-bottom: 20px;
+  }
+  #overlay .controls { font-size: 15px; line-height: 1.8; color: #aaa; margin-bottom: 26px; }
+  #overlay .controls b { color: #fff; }
+  #overlay .blink { font-size: 22px; color: #55ff55; animation: blink 1s steps(2) infinite; }
+  @keyframes blink { 50% { opacity: 0; } }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<div id="hud">
+  <div id="stats" class="panel">
+    SCORE <span id="score">0</span><br>
+    LIVES <span id="lives">3</span> &nbsp; AMMO <span id="ammo">5</span><br>
+    <span id="pogoTag">POGO: OFF</span>
+  </div>
+  <div id="parts" class="panel">
+    SHIP PARTS<br>
+    <span id="p0" class="missing">[ ] JOYSTICK</span><br>
+    <span id="p1" class="missing">[ ] BATTERY</span><br>
+    <span id="p2" class="missing">[ ] VACUUM</span><br>
+    <span id="p3" class="missing">[ ] FUEL FLASK</span>
+  </div>
+  <div id="msg"></div>
+  <div id="watch" class="hidden">
+    <div id="watchFrame">
+      <div class="watchTop">&#9679; WRIST COMPUTER MK IV &#9679;</div>
+      <div id="watchScreen"><div id="watchList"></div></div>
+      <div class="watchBottom">W/S SCROLL &nbsp;&middot;&nbsp; ENTER SELECT &nbsp;&middot;&nbsp; P CLOSE</div>
+    </div>
+  </div>
+</div>
+
+<div id="overlay">
+  <h1>COMMANDER KEEN 3D</h1>
+  <h2>Episode One: Marooned on Mars</h2>
+  <div class="story">
+    Eight-year-old genius Billy Blaze built the Bean-with-Bacon Megarocket
+    from household junk and flew it to Mars. While he explored, sneaky
+    Vorticons stole four vital parts of his ship and scattered them across
+    the Martian wastes! Grab your pogo stick and your neural ray gun,
+    recover the <b>JOYSTICK</b>, <b>BATTERY</b>, <b>VACUUM CLEANER</b> and
+    <b>FUEL FLASK</b>, and get home before your parents notice you're gone.
+  </div>
+  <div class="controls">
+    <b>W A S D</b> move &nbsp;·&nbsp; <b>MOUSE</b> look &nbsp;·&nbsp; <b>SPACE</b> jump / bounce<br>
+    <b>Q</b> toggle pogo stick (hold SPACE to bounce higher!) &nbsp;·&nbsp; <b>CLICK</b> fire ray gun<br>
+    <b>P</b> wrist computer (pause menu)<br>
+    Yorps just shove you around — Gargs will flatten you. Don't fall off Mars.
+  </div>
+  <div class="blink">— CLICK OR PRESS ENTER TO START —</div>
+  <div style="position:absolute; bottom:10px; right:14px; font-size:11px; color:#556;">BUILD C</div>
+</div>
+
+<script>
+  // If the game module never loaded (e.g. the file was opened via file://,
+  // where browsers block ES modules), explain instead of silently doing nothing.
+  setTimeout(() => {
+    if (window.KEEN) { sessionStorage.removeItem('keenRetry'); return; }
+    // transient hiccup (e.g. dev server mid-restart)? retry once automatically
+    if (location.protocol !== 'file:' && !sessionStorage.getItem('keenRetry')) {
+      sessionStorage.setItem('keenRetry', '1');
+      location.reload();
+      return;
+    }
+    const story = document.querySelector('#overlay .story');
+    const blink = document.querySelector('#overlay .blink');
+    if (!story) return;
+    story.innerHTML = '<b style="color:#ff5555">GAME ENGINE FAILED TO LOAD!</b><br><br>' +
+      (location.protocol === 'file:'
+        ? 'This file was opened directly from disk — browsers refuse to load game modules from <b>file://</b> pages. Double-click <b>PLAY.bat</b> in the keen3d folder instead: it starts a tiny local server and opens the game properly.'
+        : 'Something went wrong loading game.js — check the browser console (F12) for errors.');
+    if (blink) blink.textContent = '';
+  }, 2500);
+</script>
+
+<script type="importmap">{ "imports": { "three": "./three.module.js" } }</script>
+<script type="module" src="./game.js"></script>
+</body>
+</html>
