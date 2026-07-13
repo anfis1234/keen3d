@@ -844,9 +844,14 @@ function fireZap() {
 
 // ---------------------------------------------------------------- physics
 function aabbOverlap(pos, half, p) {
-  return Math.abs(pos.x - p.c.x) < half.x + p.s.x / 2 &&
-         Math.abs(pos.y - p.c.y) < half.y + p.s.y / 2 &&
-         Math.abs(pos.z - p.c.z) < half.z + p.s.z / 2;
+  // resolveAxis pushes the player out to the exact touching distance, and
+  // float rounding can then read that contact back as a ~1e-15 "overlap"
+  // that gets resolved along the wrong axis. Real penetrations are >1e-3
+  // per step, so demand more than an epsilon of overlap on every axis.
+  const EPS = 1e-6;
+  return Math.abs(pos.x - p.c.x) < half.x + p.s.x / 2 - EPS &&
+         Math.abs(pos.y - p.c.y) < half.y + p.s.y / 2 - EPS &&
+         Math.abs(pos.z - p.c.z) < half.z + p.s.z / 2 - EPS;
 }
 
 function resolveAxis(axis) {
@@ -856,6 +861,10 @@ function resolveAxis(axis) {
     if (overlap <= 0) continue;
     const sign = state.pos[axis] >= p.c[axis] ? 1 : -1;
     if (axis !== 'y') {
+      // standing exactly on top can register as a hair of vertical overlap
+      // (float rounding) — that's not a side hit, so never shove sideways
+      const vpen = (PLAYER_HALF.y + p.s.y / 2) - Math.abs(state.pos.y - p.c.y);
+      if (vpen < 0.001) continue;
       // ledge forgiveness: if we only clipped the lip of a platform while
       // falling, step up onto the top instead of being shoved off the side
       const lip = (p.c.y + p.s.y / 2) - (state.pos.y - PLAYER_HALF.y);
