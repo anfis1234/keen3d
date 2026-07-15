@@ -185,6 +185,9 @@ function addPlatform(cx, cy, cz, sx, sy, sz, color = 0x30a030, opts = {}) {
   ground.mesh.material = new THREE.MeshLambertMaterial({ map: gTex });
 }
 
+// solid decor the camera must not clip through (see updateVisuals)
+const camBlockers = [];
+
 // scattered martian boulders
 {
   const rockGeo = new THREE.DodecahedronGeometry(1, 0);
@@ -198,6 +201,7 @@ function addPlatform(cx, cy, cz, sx, sy, sz, color = 0x30a030, opts = {}) {
     m.rotation.set(Math.random() * 3, Math.random() * 3, Math.random() * 3);
     m.castShadow = m.receiveShadow = true;
     scene.add(m);
+    camBlockers.push(m);
   }
 }
 
@@ -211,6 +215,7 @@ function addPlatform(cx, cy, cz, sx, sy, sz, color = 0x30a030, opts = {}) {
     m.position.set(Math.cos(a) * (116 + (i * 29) % 32), h / 2 - 2, Math.sin(a) * (116 + (i * 29) % 32));
     m.rotation.y = i * 1.7;
     scene.add(m);
+    camBlockers.push(m);
   }
 }
 
@@ -228,6 +233,7 @@ function addPlatform(cx, cy, cz, sx, sy, sz, color = 0x30a030, opts = {}) {
       m.rotation.set(i, x, z);
       m.castShadow = true;
       scene.add(m);
+      camBlockers.push(m);
     }
   }
   const cliffM = new THREE.MeshLambertMaterial({ color: 0x3a170c });
@@ -235,6 +241,7 @@ function addPlatform(cx, cy, cz, sx, sy, sz, color = 0x30a030, opts = {}) {
     const w = new THREE.Mesh(new THREE.BoxGeometry(sx, 16, sz), cliffM);
     w.position.set(x, -9.5, z);
     scene.add(w);
+    camBlockers.push(w);
   }
 }
 
@@ -255,6 +262,7 @@ function marsTree(x, z, s = 1) {
   }
   g.position.set(x, 0, z);
   scene.add(g);
+  camBlockers.push(g);
 }
 const treeSpots = [[14, 6], [-12, 10], [18, -14], [-20, -8], [8, 22], [-6, -24],
                    [30, 18], [-28, 20], [24, 30], [-16, 34], [34, -6], [-34, -18]];
@@ -331,6 +339,7 @@ const ship = new THREE.Group();
   const col = addPlatform(0, 4, 0, 3.2, 8, 3.2, 0x000000, { plain: true });
   col.mesh.visible = false;
 }
+camBlockers.push(platGroup, ship);
 
 // ---------------------------------------------------------------- pickups
 const pickups = [];   // { mesh, kind, r, taken, spin }
@@ -401,7 +410,7 @@ const candySpots = [
 for (const [x, y, z] of candySpots) addPickup('candy', x, y, z);
 for (const [x, y, z] of [[10, 1.0, 14], [-16, 1.0, -14], [24, 4.4, 5], [-27, 3.6, -1],
                          [20, 1.0, -24], [-24, 1.0, 26], [32, 1.0, 32], [-32, 1.0, -32],
-                         [0, 1.0, 34], [42, 6.0, -3], [-8, 13.2, 15]])
+                         [0, 1.0, 34], [43, 6.0, -4.2], [-8, 13.2, 15]])
   addPickup('ammo', x, y, z);
 
 // ---------------------------------------------------------------- keen model
@@ -818,6 +827,7 @@ addEventListener('mousemove', e => {
 });
 
 function fireZap() {
+  if (state.paused) return; // no shooting from inside the wrist computer
   if (state.ammo <= 0 || state.over) { beep(90, 0.08, 'square', 0.08); return; }
   state.ammo--;
   updateHUD();
@@ -834,9 +844,14 @@ function fireZap() {
 
 // ---------------------------------------------------------------- physics
 function aabbOverlap(pos, half, p) {
-  return Math.abs(pos.x - p.c.x) < half.x + p.s.x / 2 &&
-         Math.abs(pos.y - p.c.y) < half.y + p.s.y / 2 &&
-         Math.abs(pos.z - p.c.z) < half.z + p.s.z / 2;
+  // resolveAxis pushes the player out to the exact touching distance, and
+  // float rounding can then read that contact back as a ~1e-15 "overlap"
+  // that gets resolved along the wrong axis. Real penetrations are >1e-3
+  // per step, so demand more than an epsilon of overlap on every axis.
+  const EPS = 1e-6;
+  return Math.abs(pos.x - p.c.x) < half.x + p.s.x / 2 - EPS &&
+         Math.abs(pos.y - p.c.y) < half.y + p.s.y / 2 - EPS &&
+         Math.abs(pos.z - p.c.z) < half.z + p.s.z / 2 - EPS;
 }
 
 function resolveAxis(axis) {
@@ -846,6 +861,10 @@ function resolveAxis(axis) {
     if (overlap <= 0) continue;
     const sign = state.pos[axis] >= p.c[axis] ? 1 : -1;
     if (axis !== 'y') {
+      // standing exactly on top can register as a hair of vertical overlap
+      // (float rounding) — that's not a side hit, so never shove sideways
+      const vpen = (PLAYER_HALF.y + p.s.y / 2) - Math.abs(state.pos.y - p.c.y);
+      if (vpen < 0.001) continue;
       // ledge forgiveness: if we only clipped the lip of a platform while
       // falling, step up onto the top instead of being shoved off the side
       const lip = (p.c.y + p.s.y / 2) - (state.pos.y - PLAYER_HALF.y);
@@ -887,6 +906,14 @@ function physicsStep(t) {
   }
 
   state.prev.copy(state.pos);
+
+  // liftoff animation — runs after the win, when the rest of physics is off
+  if (state.won) {
+    state.liftoff += STEP;
+    ship.position.y += state.liftoff * 8 * STEP;
+    ship.flame.visible = true;
+    ship.flame.scale.setScalar(0.8 + Math.random() * 0.5);
+  }
   if (state.over) return;
 
   // -- input -> desired velocity (camera relative)
@@ -986,6 +1013,24 @@ function physicsStep(t) {
       en.pos.x += Math.sin(en.dir) * sp * STEP;
       en.pos.z += Math.cos(en.dir) * sp * STEP;
       en.anim += STEP * sp;
+      // stay solid: don't wade through Keen…
+      const pdx = en.pos.x - state.pos.x, pdz = en.pos.z - state.pos.z;
+      const pd = Math.hypot(pdx, pdz);
+      if (pd > 1e-4 && pd < 0.95 && Math.abs(state.pos.y - en.pos.y - 0.8) < 1.6) {
+        en.pos.x = state.pos.x + pdx / pd * 0.95;
+        en.pos.z = state.pos.z + pdz / pd * 0.95;
+      }
+      // …or through low platform hulls and the ship (slide along the wall)
+      for (const p of platforms) {
+        const pTop = p.c.y + p.s.y / 2, pBot = p.c.y - p.s.y / 2;
+        if (pTop <= 0.05 || pBot > 1.7) continue; // the ground itself / high overhead
+        const dx = en.pos.x - p.c.x, dz = en.pos.z - p.c.z;
+        const ox = p.s.x / 2 + 0.55 - Math.abs(dx);
+        const oz = p.s.z / 2 + 0.55 - Math.abs(dz);
+        if (ox <= 0 || oz <= 0) continue;
+        if (ox < oz) en.pos.x += dx >= 0 ? ox : -ox;
+        else en.pos.z += dz >= 0 ? oz : -oz;
+      }
       // touch player
       const d3 = state.pos.distanceTo(new THREE.Vector3(en.pos.x, state.pos.y, en.pos.z));
       const dy = Math.abs(state.pos.y - en.pos.y - 0.8);
@@ -1035,13 +1080,6 @@ function physicsStep(t) {
     winGame();
   }
 
-  // liftoff animation
-  if (state.won) {
-    state.liftoff += STEP;
-    ship.position.y += state.liftoff * 8 * STEP;
-    ship.flame.visible = true;
-    ship.flame.scale.setScalar(0.8 + Math.random() * 0.5);
-  }
 }
 
 function stunVisual(en) {
@@ -1107,6 +1145,8 @@ function gameOver(won) {
 
 // ---------------------------------------------------------------- visuals
 const lerpV = new THREE.Vector3();
+const camRay = new THREE.Raycaster();
+const camPos = new THREE.Vector3(), camTgt = new THREE.Vector3(), camDir = new THREE.Vector3();
 function updateVisuals(alpha, t) {
   // keen
   lerpV.copy(state.prev).lerp(state.pos, alpha);
@@ -1140,13 +1180,23 @@ function updateVisuals(alpha, t) {
     u.armL.rotation.x = u.armR.rotation.x = 0;
   }
 
-  // camera: orbit behind keen
+  // camera: orbit behind keen — but never inside scenery. Cast a ray from
+  // the head toward the wanted spot and stop short of whatever is in the way.
   const camDist = 8.5, camH = 2.2;
   const cx = lerpV.x + Math.sin(state.yaw) * camDist * Math.cos(state.pitch);
   const cz = lerpV.z + Math.cos(state.yaw) * camDist * Math.cos(state.pitch);
   const cy = lerpV.y + camH - Math.sin(state.pitch) * camDist;
-  camera.position.set(cx, Math.max(cy, 0.4), cz);
-  camera.lookAt(lerpV.x, lerpV.y + 1.2, lerpV.z);
+  camTgt.set(lerpV.x, lerpV.y + 1.2, lerpV.z);
+  camPos.set(cx, Math.max(cy, 0.4), cz);
+  camDir.copy(camPos).sub(camTgt);
+  const camWant = camDir.length();
+  camDir.divideScalar(camWant);
+  camRay.set(camTgt, camDir);
+  camRay.far = camWant;
+  const camHit = camRay.intersectObjects(camBlockers, true)[0];
+  if (camHit) camPos.copy(camTgt).addScaledVector(camDir, Math.max(1.4, camHit.distance - 0.35));
+  camera.position.copy(camPos);
+  camera.lookAt(camTgt);
   sun.target.position.copy(lerpV);
   sun.target.updateMatrixWorld();
 
